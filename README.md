@@ -12,6 +12,21 @@
 
 ## Quick Start
 
+### One-Line Install (Linux)
+
+Install `t3code-ext` CLI (`~/.local/bin/t3code-ext`) and both first-party extensions (`t3ext-agy-monitor` and `t3ext-desk-pets`):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/0oWoodenDooro0/t3code-ext/main/install.sh | bash
+```
+
+Optional flags (when running locally via `./install.sh`):
+- `./install.sh --systemd` — also install and enable `t3code-ext.service` (`systemd --user`)
+- `./install.sh --local .` — install from the current local checkout
+- `./install.sh --no-extensions` — install only the `t3code-ext` host
+
+### Manual Run
+
 1. Launch T3 Code Desktop with CDP enabled:
 
 ```bash
