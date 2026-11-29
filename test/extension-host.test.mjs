@@ -338,9 +338,10 @@ test('bundleWebEntry resolves nested relative ESM imports, handles cycles, and r
 });
 
 test('bundleWebEntry bundles first-party extensions without SyntaxError or ReferenceError when present', async () => {
+  const siblingRoot = process.env.T3EXT_SIBLING_ROOT || path.resolve(process.cwd(), '..');
   const candidates = [
-    { dir: '/home/user/IdeaProjects/t3ext-desk-pets', entry: 'web/controller.js' },
-    { dir: '/home/user/IdeaProjects/t3ext-agy-monitor', entry: 'web/index.js' },
+    { dir: path.join(siblingRoot, 't3ext-desk-pets'), entry: 'web/controller.js' },
+    { dir: path.join(siblingRoot, 't3ext-agy-monitor'), entry: 'web/index.js' },
   ];
 
   for (const { dir, entry } of candidates) {

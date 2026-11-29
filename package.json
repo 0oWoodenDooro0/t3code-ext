@@ -11,7 +11,8 @@
     "node": ">=22.0.0"
   },
   "scripts": {
-    "test": "node --test"
+    "test": "node --test",
+    "check": "node scripts/check.mjs"
   },
   "dependencies": {}
 }

@@ -8,9 +8,11 @@ import {
   validatePort,
 } from './sidecar/index.mjs';
 import { createApp } from './app.mjs';
+import { bundleWebEntry } from './extensions/host.mjs';
+import { readAndValidateManifest } from './extensions/manifest.mjs';
 import { ExtensionStore, resolveExtensionStoreDir } from './extensions/store.mjs';
 
-const TARGET_COMMANDS = new Set(['install', 'link', 'uninstall', 'enable', 'disable']);
+const TARGET_COMMANDS = new Set(['install', 'link', 'uninstall', 'enable', 'disable', 'validate']);
 
 /**
  * Parse CLI flags (`--port <n>`, `--port=<n>`, `-h`/`--help`) and `T3_CDP_PORT`.
@@ -47,7 +49,7 @@ export function parseCliArgs(argv = process.argv.slice(2), env = process.env) {
 }
 
 /**
- * Parse `t3code-ext` CLI subcommands (`start`, `install`, `link`, `uninstall`, `enable`, `disable`, `list`).
+ * Parse `t3code-ext` CLI subcommands (`start`, `install`, `link`, `uninstall`, `enable`, `disable`, `list`, `validate`).
  */
 export function parseCliCommand(argv = process.argv.slice(2), env = process.env) {
   if (argv.length === 0 || argv[0].startsWith('-')) {
@@ -95,7 +97,8 @@ function formatUsage() {
     `  uninstall <id>             Uninstall an extension and remove its storage\n` +
     `  enable <id>                Enable an installed extension\n` +
     `  disable <id>               Disable an installed extension\n` +
-    `  list                       List installed extensions\n\n` +
+    `  list                       List installed extensions\n` +
+    `  validate <local-path>      Validate an extension manifest and web bundle\n\n` +
     `Options:\n` +
     `  --port <n>                 CDP debugging port (env: T3_CDP_PORT, default: ${DEFAULT_CDP_PORT})\n` +
     `  -h, --help                 Show this help message\n`
@@ -145,6 +148,31 @@ export async function runCli(
     stdout.write(`[t3code-ext] Watching CDP port ${parsed.port} (Ctrl+C to stop)...\n`);
     await app.start();
     return 0;
+  }
+
+  if (parsed.command === 'validate') {
+    try {
+      const targetDir = path.resolve(parsed.target);
+      const manifest = await readAndValidateManifest(targetDir);
+      if (manifest.entries?.web) {
+        const bundled = await bundleWebEntry(manifest.entries.web, targetDir);
+        const factory = new Function(
+          'document',
+          'window',
+          `${bundled}\nreturn typeof activate === 'function' ? activate : undefined;`,
+        );
+        const activate = factory({}, {});
+        if (typeof activate !== 'function') {
+          throw new Error(`Web entry "${manifest.entries.web}" must export an activate() function`);
+        }
+      }
+      const perms = manifest.permissions.join(',') || 'none';
+      stdout.write(`Valid ${manifest.id}@${manifest.version} (permissions: ${perms})\n`);
+      return 0;
+    } catch (error) {
+      stderr.write(`Error: ${error.message}\n`);
+      return 1;
+    }
   }
 
   const store = StoreFactory({ env, logger });
