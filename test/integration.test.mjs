@@ -7,6 +7,10 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 
 import { createApp } from '../src/app.mjs';
+import { AgentStateService } from '../src/agent/agent-state-service.mjs';
+import { ExtensionHost } from '../src/extensions/host.mjs';
+import { ExtensionStore } from '../src/extensions/store.mjs';
+import { BrowserExtensionHost } from '../src/overlay/browser-host.mjs';
 
 function createFakeCdpEnvironment(tmpDir) {
   const dbPath = path.join(tmpDir, 'statev2.sqlite');
@@ -156,6 +160,187 @@ test('End-to-end: createApp wires ExtensionStore, AgentStateService, ExtensionHo
       assert.ok(evaluated.some((expr) => expr.includes('"hi":"t3code-ext"')));
     } finally {
       await app.stop();
+    }
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+function createMinimalDom() {
+  class El {
+    constructor(tag, doc) {
+      this.tagName = String(tag).toUpperCase();
+      this.ownerDocument = doc;
+      this.attributes = new Map();
+      this.children = [];
+      this.parentNode = null;
+      this.shadowRoot = null;
+      this.style = {};
+      this.textContent = '';
+      this.innerHTML = '';
+    }
+    get isConnected() {
+      let cur = this;
+      while (cur) {
+        if (cur === this.ownerDocument.body || cur === this.ownerDocument.documentElement) return true;
+        cur = cur.parentNode ?? cur.host ?? null;
+      }
+      return false;
+    }
+    setAttribute(k, v) { this.attributes.set(k, String(v)); }
+    getAttribute(k) { return this.attributes.get(k) ?? null; }
+    appendChild(c) { c.parentNode = this; this.children.push(c); return c; }
+    prepend(c) { c.parentNode = this; this.children.unshift(c); return c; }
+    remove() {
+      if (!this.parentNode) return;
+      const idx = this.parentNode.children.indexOf(this);
+      if (idx >= 0) this.parentNode.children.splice(idx, 1);
+      this.parentNode = null;
+    }
+    attachShadow() {
+      const root = new El('#shadow-root', this.ownerDocument);
+      root.host = this;
+      this.shadowRoot = root;
+      return root;
+    }
+    addEventListener() {}
+    removeEventListener() {}
+    querySelector(sel) {
+      const match = sel.match(/^\[([^=\]]+)="([^"]+)"\]$/);
+      const walk = (n) => {
+        for (const c of n.children) {
+          if (match && c.getAttribute(match[1]) === match[2]) return c;
+          if (!match && c.tagName === sel.toUpperCase()) return c;
+          const found = walk(c);
+          if (found) return found;
+        }
+        return null;
+      };
+      return walk(this);
+    }
+    querySelectorAll() { return []; }
+  }
+  const doc = {
+    createElement: (tag) => new El(tag, doc),
+    querySelector: (sel) => doc.body.querySelector(sel),
+    querySelectorAll: () => [],
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  doc.documentElement = new El('html', doc);
+  doc.body = new El('body', doc);
+  const composer = new El('form', doc);
+  composer.setAttribute('data-testid', 'composer-input-container');
+  doc.body.appendChild(composer);
+  doc.documentElement.appendChild(doc.body);
+  return { document: doc, window: { document: doc, innerWidth: 1280, innerHeight: 800, addEventListener() {}, removeEventListener() {} } };
+}
+
+test('End-to-end: full-duplex ExtensionHost <-> BrowserExtensionHost with multi-file web bundle, RPC, storage, and agent state', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 't3code-ext-duplex-'));
+  try {
+    const store = new ExtensionStore({ baseDir: path.join(tmpDir, 'store') });
+    const extSrc = path.join(tmpDir, 'duplex-ext');
+    await fs.mkdir(path.join(extSrc, 'web'), { recursive: true });
+    await fs.writeFile(
+      path.join(extSrc, 'plugin.json'),
+      JSON.stringify({
+        id: 'duplex-ext',
+        apiVersion: 1,
+        name: 'Duplex Ext',
+        version: '0.1.0',
+        permissions: ['ui', 'agent', 'storage', 'server'],
+        entries: { web: 'web/index.js', server: 'server.mjs' },
+      }),
+      'utf8',
+    );
+    await fs.writeFile(
+      path.join(extSrc, 'web', 'helper.js'),
+      'export function formatGreeting(name) { return `hello:${name}`; }\n',
+      'utf8',
+    );
+    await fs.writeFile(
+      path.join(extSrc, 'web', 'index.js'),
+      `
+        import { formatGreeting } from './helper.js';
+        export function activate(t3) {
+          globalThis.__duplexResults = { states: [] };
+          t3.register('composer', ({ root }) => {
+            const el = document.createElement('div');
+            el.textContent = formatGreeting('boot');
+            root.appendChild(el);
+            globalThis.__duplexResults.surfaceText = el.textContent;
+          });
+          t3.agent.subscribe((state) => {
+            globalThis.__duplexResults.states.push(state.status);
+          });
+          globalThis.__duplexDone = (async () => {
+            const rpcRes = await t3.server.call('ping', { who: 'browser' });
+            await t3.storage.set('seen', rpcRes.reply);
+            const stored = await t3.storage.get('seen');
+            globalThis.__duplexResults.rpc = rpcRes;
+            globalThis.__duplexResults.stored = stored;
+          })();
+        }
+      `,
+      'utf8',
+    );
+    await fs.writeFile(
+      path.join(extSrc, 'server.mjs'),
+      `
+        export function activate(t3x) {
+          t3x.rpc.register('ping', async (params) => ({ reply: 'pong:' + params.who }));
+        }
+      `,
+      'utf8',
+    );
+
+    await store.install(extSrc);
+
+    const { document: mockDoc, window: mockWin } = createMinimalDom();
+    const agentStateService = new AgentStateService({
+      stateReader: { getSnapshot: () => ({ activeThread: null, threads: [] }) },
+    });
+
+    let browserHost;
+    const host = new ExtensionHost({
+      store,
+      agentStateService,
+      pushToBrowser: async (payload) => {
+        browserHost.receiveMessage(payload);
+        return true;
+      },
+      logger: { warn: () => {}, log: () => {} },
+    });
+
+    mockWin.__t3AgyMonitorSend = (raw) => {
+      void host.handleCommand(JSON.parse(raw));
+    };
+
+    browserHost = new BrowserExtensionHost({
+      document: mockDoc,
+      globalTarget: mockWin,
+      logger: { warn: () => {}, log: () => {}, error: () => {} },
+    });
+
+    try {
+      browserHost.start();
+      await host.loadAll();
+      await host.pushSync();
+      await globalThis.__duplexDone;
+
+      agentStateService.updateDomSignals({ isStreaming: true });
+      await agentStateService.refresh();
+
+      assert.equal(globalThis.__duplexResults.surfaceText, 'hello:boot');
+      assert.deepEqual(globalThis.__duplexResults.rpc, { reply: 'pong:browser' });
+      assert.equal(globalThis.__duplexResults.stored, 'pong:browser');
+      assert.ok(globalThis.__duplexResults.states.includes('working'));
+    } finally {
+      delete globalThis.__duplexResults;
+      delete globalThis.__duplexDone;
+      browserHost.destroy();
+      await host.disposeAll();
     }
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true });

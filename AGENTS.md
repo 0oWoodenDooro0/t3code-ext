@@ -1,6 +1,10 @@
 # AGENTS.md
 
-`t3code-ext` is a non-invasive Extension Host platform for **T3 Code Desktop** (Electron + React) over Chrome DevTools Protocol (CDP). See [README.md](README.md) and [GLOSSARY.md](GLOSSARY.md) for platform terminology and scope.
+`t3code-ext` is a non-invasive Extension Host platform for **T3 Code Desktop** (Electron + React) over Chrome DevTools Protocol (CDP). See [README.md](README.md) and [GLOSSARY.md](GLOSSARY.md) for platform terminology and scope, [docs/adr/](docs/adr/) for architectural decisions, and [registry/index.json](registry/index.json) for first-party extension metadata.
+
+## Verification
+
+- Run `npm run check` before committing (validates `install.sh`, JS syntax, path guardrails, and `node --test`); use `node src/cli.mjs validate <dir>` to verify extension packages.
 
 ## Architectural Constraints
 

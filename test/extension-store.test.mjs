@@ -28,12 +28,12 @@ async function createSampleExtension(dir, id = 'sample-ext', version = '0.1.0') 
 
 test('resolveExtensionStoreDir respects XDG_CONFIG_HOME and falls back to ~/.config', () => {
   assert.equal(
-    resolveExtensionStoreDir({ XDG_CONFIG_HOME: '/tmp/xdg' }, '/home/alice'),
+    resolveExtensionStoreDir({ XDG_CONFIG_HOME: '/tmp/xdg' }, '/tmp/mock-home'),
     '/tmp/xdg/t3code-ext',
   );
   assert.equal(
-    resolveExtensionStoreDir({}, '/home/alice'),
-    '/home/alice/.config/t3code-ext',
+    resolveExtensionStoreDir({}, '/tmp/mock-home'),
+    '/tmp/mock-home/.config/t3code-ext',
   );
 });
 

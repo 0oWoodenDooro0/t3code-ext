@@ -60,8 +60,14 @@ test('parseCliCommand handles start (default and explicit) and extension subcomm
     command: 'list',
     help: false,
   });
+  assert.deepEqual(parseCliCommand(['validate', '/tmp/ext'], {}), {
+    command: 'validate',
+    target: '/tmp/ext',
+    help: false,
+  });
 
   assert.throws(() => parseCliCommand(['install'], {}), /Missing.*argument/i);
+  assert.throws(() => parseCliCommand(['validate'], {}), /Missing.*argument/i);
   assert.throws(() => parseCliCommand(['unknown-cmd'], {}), /Unknown CLI/i);
 });
 
@@ -119,6 +125,92 @@ test('runCli executes install, list, disable, enable, link, and uninstall subcom
     res = await run(['--help']);
     assert.equal(res.code, 0);
     assert.match(res.stdout, /t3code-ext/);
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('runCli validate verifies manifest and multi-file web bundle and fails on broken imports or missing activate', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 't3code-ext-validate-'));
+  try {
+    const run = async (argv) => {
+      const out = [];
+      const err = [];
+      const code = await runCli(argv, {}, {
+        stdout: { write: (s) => out.push(s) },
+        stderr: { write: (s) => err.push(s) },
+      });
+      return { code, stdout: out.join(''), stderr: err.join('') };
+    };
+
+    const validDir = path.join(tmpDir, 'valid-ext');
+    await fs.mkdir(path.join(validDir, 'web'), { recursive: true });
+    await fs.writeFile(path.join(validDir, 'web', 'helper.mjs'), 'export const VALUE = 42;\n', 'utf8');
+    await fs.writeFile(
+      path.join(validDir, 'web', 'index.mjs'),
+      "import { VALUE } from './helper.mjs';\nexport function activate() { return VALUE; }\n",
+      'utf8',
+    );
+    await fs.writeFile(
+      path.join(validDir, 'plugin.json'),
+      JSON.stringify({
+        id: 'valid-ext',
+        apiVersion: 1,
+        name: 'Valid Ext',
+        version: '0.2.0',
+        permissions: ['ui'],
+        entries: { web: 'web/index.mjs' },
+      }),
+      'utf8',
+    );
+
+    const ok = await run(['validate', validDir]);
+    assert.equal(ok.code, 0, ok.stderr);
+    assert.match(ok.stdout, /Valid valid-ext@0\.2\.0/);
+
+    const missingActivateDir = path.join(tmpDir, 'no-activate-ext');
+    await fs.mkdir(path.join(missingActivateDir, 'web'), { recursive: true });
+    await fs.writeFile(path.join(missingActivateDir, 'web', 'index.mjs'), 'export const x = 1;\n', 'utf8');
+    await fs.writeFile(
+      path.join(missingActivateDir, 'plugin.json'),
+      JSON.stringify({
+        id: 'no-activate-ext',
+        apiVersion: 1,
+        name: 'No Activate',
+        version: '0.1.0',
+        permissions: ['ui'],
+        entries: { web: 'web/index.mjs' },
+      }),
+      'utf8',
+    );
+
+    const badActivate = await run(['validate', missingActivateDir]);
+    assert.equal(badActivate.code, 1);
+    assert.match(badActivate.stderr, /activate/i);
+
+    const badImportDir = path.join(tmpDir, 'bad-import-ext');
+    await fs.mkdir(path.join(badImportDir, 'web'), { recursive: true });
+    await fs.writeFile(
+      path.join(badImportDir, 'web', 'index.mjs'),
+      "import { nope } from './missing.mjs';\nexport function activate() { return nope; }\n",
+      'utf8',
+    );
+    await fs.writeFile(
+      path.join(badImportDir, 'plugin.json'),
+      JSON.stringify({
+        id: 'bad-import-ext',
+        apiVersion: 1,
+        name: 'Bad Import',
+        version: '0.1.0',
+        permissions: ['ui'],
+        entries: { web: 'web/index.mjs' },
+      }),
+      'utf8',
+    );
+
+    const badImport = await run(['validate', badImportDir]);
+    assert.equal(badImport.code, 1);
+    assert.match(badImport.stderr, /Error:/);
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
