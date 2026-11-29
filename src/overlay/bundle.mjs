@@ -6,7 +6,7 @@ const MODULE_SPECS = [
     file: './anchor-adapter.mjs',
     varName: '__mod_anchor_adapter',
     imports: [],
-    exports: ['DEFAULT_SURFACE_ANCHORS', 'AnchorAdapter', 'AnchorRegistry'],
+    exports: ['DEFAULT_ANCHORS', 'DEFAULT_SURFACE_ANCHORS', 'AnchorAdapter', 'AnchorRegistry'],
   },
   {
     file: './stream-observer.mjs',
@@ -15,51 +15,30 @@ const MODULE_SPECS = [
     exports: ['DEFAULT_STREAM_SELECTORS', 'StreamObserver'],
   },
   {
-    file: './runtime.mjs',
-    varName: '__mod_runtime',
+    file: './browser-host.mjs',
+    varName: '__mod_browser_host',
     imports: [
-      'const { AnchorAdapter, AnchorRegistry } = __mod_anchor_adapter;',
+      'const { AnchorAdapter, AnchorRegistry, DEFAULT_ANCHORS } = __mod_anchor_adapter;',
       'const { DEFAULT_STREAM_SELECTORS, StreamObserver } = __mod_stream_observer;',
     ],
-    exports: ['DEFAULT_BINDING_NAME', 'DEFAULT_STATE_RECEIVER', 'OverlayRuntime'],
+    exports: ['DEFAULT_BINDING_NAME', 'DEFAULT_STATE_RECEIVER', 'BrowserExtensionHost'],
   },
   {
-    file: './surfaces/context-breakdown.mjs',
-    varName: '__mod_context_breakdown',
-    imports: [],
-    exports: [
-      'ContextBreakdownSurface',
-      'CONTEXT_CATEGORIES',
-      'CATEGORY_COLORS',
-      'buildBreakdownStats',
-      'formatTokenCount',
-    ],
-  },
-  {
-    file: './surfaces/status-capsule.mjs',
-    varName: '__mod_status_capsule',
+    file: './extensions-manager.mjs',
+    varName: '__mod_extensions_manager',
     imports: [
-      'const { buildBreakdownStats, formatTokenCount } = __mod_context_breakdown;',
+      'const { AnchorAdapter, DEFAULT_ANCHORS } = __mod_anchor_adapter;',
     ],
-    exports: ['StatusCapsuleSurface', 'clampCapsuleSlots'],
-  },
-  {
-    file: './surfaces/unified-timeline.mjs',
-    varName: '__mod_unified_timeline',
-    imports: [],
-    exports: ['UnifiedTimelineSurface'],
+    exports: ['ExtensionsManager'],
   },
   {
     file: './index.mjs',
     varName: '__mod_index',
     imports: [
-      'const { DEFAULT_SURFACE_ANCHORS } = __mod_anchor_adapter;',
-      'const { OverlayRuntime } = __mod_runtime;',
-      'const { StatusCapsuleSurface } = __mod_status_capsule;',
-      'const { ContextBreakdownSurface } = __mod_context_breakdown;',
-      'const { UnifiedTimelineSurface } = __mod_unified_timeline;',
+      'const { BrowserExtensionHost } = __mod_browser_host;',
+      'const { ExtensionsManager } = __mod_extensions_manager;',
     ],
-    exports: ['createDefaultSurfaceDefinitions', 'installOverlayRuntime'],
+    exports: ['installExtensionHostRuntime'],
   },
 ];
 
@@ -93,7 +72,7 @@ function getCoreBundleSource() {
 
 /**
  * Assemble a zero-dependency, browser-executable IIFE that bootstraps
- * OverlayRuntime, the 3 header Shadow DOM surfaces, and StreamObserver on globalThis.
+ * BrowserExtensionHost, ExtensionsManager, AnchorRegistry, and StreamObserver on globalThis.
  */
 export function buildOverlayScript(options = {}) {
   const serializedOptions = JSON.stringify(options ?? {});
@@ -114,17 +93,17 @@ export function buildOverlayScript(options = {}) {
     '      : [],',
     '  });',
     `  const nextHash = ${JSON.stringify(bundleHash)};`,
-    '  if (globalThis.__t3AgyMonitorRuntime && globalThis.__t3AgyMonitorBundleHash === nextHash) {',
-    '    return summarize(globalThis.__t3AgyMonitorRuntime, true);',
+    '  if (globalThis.__t3CodeExtRuntime && globalThis.__t3CodeExtBundleHash === nextHash) {',
+    '    return summarize(globalThis.__t3CodeExtRuntime, true);',
     '  }',
-    '  if (globalThis.__t3AgyMonitorRuntime) {',
-    '    try { globalThis.__t3AgyMonitorRuntime.destroy?.(); } catch {}',
-    '    delete globalThis.__t3AgyMonitorRuntime;',
+    '  if (globalThis.__t3CodeExtRuntime) {',
+    '    try { globalThis.__t3CodeExtRuntime.destroy?.(); } catch {}',
+    '    delete globalThis.__t3CodeExtRuntime;',
     '  }',
     core,
-    `  const runtime = __mod_index.installOverlayRuntime(${serializedOptions});`,
-    '  globalThis.__t3AgyMonitorRuntime = runtime;',
-    '  globalThis.__t3AgyMonitorBundleHash = nextHash;',
+    `  const runtime = __mod_index.installExtensionHostRuntime(${serializedOptions});`,
+    '  globalThis.__t3CodeExtRuntime = runtime;',
+    '  globalThis.__t3CodeExtBundleHash = nextHash;',
     '  return summarize(runtime, false);',
     '})();',
   ].join('\n');

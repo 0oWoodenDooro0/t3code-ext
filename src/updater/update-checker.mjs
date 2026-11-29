@@ -1,5 +1,5 @@
-export const DEFAULT_REPO = '0oWoodenDooro0/T3AgyMonitor';
-export const DEFAULT_UPDATE_COMMAND = 'npm update -g t3-agy-monitor';
+export const DEFAULT_REPO = '0oWoodenDooro0/t3code-ext';
+export const DEFAULT_UPDATE_COMMAND = 'npm update -g t3code-ext';
 export const DEFAULT_TIMEOUT_MS = 5000;
 
 const VALID_MODES = new Set(['auto', 'manual', 'off']);

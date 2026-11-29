@@ -38,7 +38,7 @@ test('UpdateChecker in auto mode checks once on startup and detects newer releas
   const checker = new UpdateChecker({
     currentVersion: '0.1.0',
     mode: 'auto',
-    repo: '0oWoodenDooro0/T3AgyMonitor',
+    repo: '0oWoodenDooro0/t3code-ext',
     now: () => '2026-11-27T11:30:00.000Z',
     fetchImpl: async (url, options) => {
       fetchCalls += 1;
@@ -50,7 +50,7 @@ test('UpdateChecker in auto mode checks once on startup and detects newer releas
         async json() {
           return {
             tag_name: 'v0.2.0',
-            html_url: 'https://github.com/0oWoodenDooro0/T3AgyMonitor/releases/tag/v0.2.0',
+            html_url: 'https://github.com/0oWoodenDooro0/t3code-ext/releases/tag/v0.2.0',
           };
         },
       };
@@ -63,15 +63,15 @@ test('UpdateChecker in auto mode checks once on startup and detects newer releas
   assert.equal(fetchCalls, 1);
   assert.equal(
     capturedUrl,
-    'https://api.github.com/repos/0oWoodenDooro0/T3AgyMonitor/releases/latest',
+    'https://api.github.com/repos/0oWoodenDooro0/t3code-ext/releases/latest',
   );
   assert.ok(capturedOptions?.headers?.Accept?.includes('application/vnd.github+json'));
   assert.deepEqual(first, {
     hasUpdate: true,
     currentVersion: '0.1.0',
     latestVersion: '0.2.0',
-    releaseUrl: 'https://github.com/0oWoodenDooro0/T3AgyMonitor/releases/tag/v0.2.0',
-    updateCommand: 'npm update -g t3-agy-monitor',
+    releaseUrl: 'https://github.com/0oWoodenDooro0/t3code-ext/releases/tag/v0.2.0',
+    updateCommand: 'npm update -g t3code-ext',
     checkedAt: '2026-11-27T11:30:00.000Z',
     mode: 'auto',
     degraded: false,
