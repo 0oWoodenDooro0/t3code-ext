@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "extensions": [
+    {
+      "id": "t3ext-agy-monitor",
+      "name": "Antigravity Session Monitor",
+      "description": "Live session monitoring, 7-category exact context breakdown, unified subagent timeline, and cost/quota tracking for Antigravity sessions.",
+      "version": "0.1.0",
+      "author": "t3code-ext",
+      "license": "MIT",
+      "repository": "https://github.com/0oWoodenDooro0/t3ext-agy-monitor.git",
+      "permissions": ["ui", "agent", "storage", "server"],
+      "tags": ["monitor", "antigravity", "analytics", "timeline"]
+    },
+    {
+      "id": "t3ext-desk-pets",
+      "name": "Desk Pets",
+      "description": "Interactive animated desktop pets on the composer that react to thread status, context usage, and subagents, with custom sprite sheet support.",
+      "version": "0.1.0",
+      "author": "t3code-ext",
+      "license": "MIT",
+      "repository": "https://github.com/0oWoodenDooro0/t3ext-desk-pets.git",
+      "permissions": ["ui", "agent", "storage"],
+      "tags": ["pets", "composer", "animation", "subagents"]
+    }
+  ]
+}

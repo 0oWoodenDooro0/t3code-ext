@@ -1,8 +1,12 @@
 {
-  "name": "t3-agy-monitor",
+  "name": "t3code-ext",
   "version": "0.1.0",
-  "description": "Live session monitoring, context analysis, and update notification for T3 Code Desktop sessions running on the Antigravity provider.",
+  "description": "Non-invasive Extension Host platform for T3 Code Desktop over Chrome DevTools Protocol.",
   "type": "module",
+  "license": "MIT",
+  "bin": {
+    "t3code-ext": "./src/cli.mjs"
+  },
   "engines": {
     "node": ">=22.0.0"
   },

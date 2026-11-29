@@ -1,48 +1,39 @@
-export const DEFAULT_SURFACE_ANCHORS = Object.freeze({
-  'status-capsule': Object.freeze([
-    '[data-testid="composer-toolbar"]',
-    '[data-testid="composer-bar"]',
-    '.composer-toolbar',
-    'footer[data-slot="composer"]',
-    'main[data-slot="sidebar-inset"] header',
-  ]),
-  'composer-ring': Object.freeze([
+export const DEFAULT_ANCHORS = Object.freeze({
+  composer: Object.freeze([
     '[data-testid="composer-input-container"]',
     'main[data-slot="sidebar-inset"] form',
     '[data-testid="composer-editor"]',
     '.composer-input-wrapper',
     'form[data-slot="composer"]',
   ]),
-  'stage-progress': Object.freeze([
-    '[data-testid="turn-stage-anchor"]',
-    '[data-testid="active-turn-footer"]',
+  header: Object.freeze([
+    'main[data-slot="sidebar-inset"] header',
+    '[data-testid="thread-header"]',
+    'header',
+  ]),
+  chatOverlay: Object.freeze([
     '[data-testid="message-list"]',
     '.thread-messages',
-    'main[data-slot="sidebar-inset"] form',
+    '[data-testid="turn-stage-anchor"]',
+    'main[data-slot="sidebar-inset"]',
   ]),
-  'context-breakdown': Object.freeze([
-    '[data-testid="context-breakdown-anchor"]',
-    '[data-testid="context-popover-anchor"]',
+  toolbar: Object.freeze([
     '[data-testid="composer-toolbar"]',
+    '[data-testid="composer-bar"]',
+    '.composer-toolbar',
     'footer[data-slot="composer"]',
     'main[data-slot="sidebar-inset"] header',
   ]),
-  'unified-timeline': Object.freeze([
-    '[data-testid="unified-timeline-anchor"]',
-    '[data-testid="thread-timeline-anchor"]',
-    '[data-testid="message-list"]',
-    '.thread-messages',
-    'main[data-slot="sidebar-inset"] header',
-  ]),
-  'overview-panel': Object.freeze([
+  rightDrawer: Object.freeze([
     '[data-testid="overview-panel-anchor"]',
     '[data-testid="right-drawer-anchor"]',
     '[data-testid="thread-workspace"]',
-    'main[data-slot="sidebar-inset"] header',
     'main[data-slot="sidebar-inset"]',
     'main',
   ]),
 });
+
+export const DEFAULT_SURFACE_ANCHORS = DEFAULT_ANCHORS;
 
 /**
  * Mounts a single UI surface inside a native Host App DOM anchor using Shadow DOM
@@ -166,7 +157,11 @@ export class AnchorAdapter {
 function isInsideOverlaySurface(node) {
   let cur = node;
   while (cur) {
-    if (typeof cur.getAttribute === 'function' && cur.getAttribute('data-t3-agy-surface') !== null) {
+    if (
+      typeof cur.getAttribute === 'function' &&
+      (cur.getAttribute('data-t3-agy-surface') !== null ||
+        cur.getAttribute('data-t3x-surface') !== null)
+    ) {
       return true;
     }
     cur = cur.parentNode ?? cur.host ?? null;
@@ -203,6 +198,15 @@ export class AnchorRegistry {
   register(adapter) {
     this.#adapters.set(adapter.surfaceId, adapter);
     return adapter;
+  }
+
+  unregister(surfaceId) {
+    const adapter = this.#adapters.get(surfaceId);
+    if (adapter) {
+      adapter.unmount();
+      this.#adapters.delete(surfaceId);
+    }
+    return Boolean(adapter);
   }
 
   get(surfaceId) {

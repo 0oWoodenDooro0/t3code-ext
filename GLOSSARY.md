@@ -1,16 +1,54 @@
-# T3AgyMonitor
+# t3code-ext
 
-Live session monitoring, context analysis, and update notification for T3 Code Desktop sessions running on the Antigravity provider.
+Non-invasive extension host platform for T3 Code Desktop, delivering isolated Shadow DOM UI extensions and read-only local data services over Chrome DevTools Protocol.
 
-## Language
+## Platform Language
 
 **Host App**:
-The running T3 Code Desktop application instance that T3AgyMonitor attaches to and augments.
+The running T3 Code Desktop application instance that `t3code-ext` attaches to and augments.
 _Avoid_: Client, IDE, Electron app
 
 **Sidecar**:
-The local background process that monitors the Host App connection, reads session history, and coordinates UI state.
+The local background Node.js process that maintains the CDP connection to the Host App, runs Extension Backends, and coordinates UI state.
 _Avoid_: Daemon, server, agent
+
+**Extension Host**:
+The `t3code-ext` runtime that manages installed Extensions, enforces declared Permissions, injects isolated Shadow DOM bundles into the Host App, and exposes shared services.
+_Avoid_: Plugin loader, runner, framework
+
+**Extension**:
+An installable package augmenting the Host App with UI surfaces, settings, and optional Sidecar backend logic.
+_Avoid_: Plugin, addon, mod
+
+**Extension Manifest**:
+The `plugin.json` metadata file declaring an Extension's identity, API version, Permissions, frontend/backend entry points, and static assets.
+_Avoid_: Config, descriptor
+
+**Permission**:
+A declared access grant (`ui`, `agent`, `storage`, `server`) in an Extension Manifest that gates which Host APIs and backend runtimes the Extension Host exposes to that Extension.
+_Avoid_: Capability, scope, role
+
+**Extensions Manager**:
+The built-in Shadow DOM panel injected by the Extension Host for toggling Extensions, inspecting Permissions, configuring Extension settings, and installing Extensions from URLs, local paths, or the Registry.
+_Avoid_: Marketplace, store, settings page
+
+**Registry**:
+The curated `registry/index.json` catalog of discoverable Extensions shipped with `t3code-ext`.
+_Avoid_: Marketplace, index, repo list
+
+**Agent State Service**:
+The read-only Host service that synthesizes active thread status, provider/model identity, context usage, and subagent states from local T3 Code storage and DOM signals for Extensions with the `agent` Permission.
+_Avoid_: State reader, thread watcher, telemetry service
+
+**Extension Backend**:
+An optional Node.js ESM module (`entries.server`) loaded inside the Sidecar for Extensions with the `server` Permission to perform local data access and respond to frontend RPC calls.
+_Avoid_: Server plugin, worker, helper
+
+**Mount Anchor**:
+A specific native DOM region in the Host App where an Extension UI surface attaches; when absent, that surface is silently omitted rather than rendered in a floating fallback.
+_Avoid_: Slot, container, hook
+
+## First-Party Monitor Terms (migrating to `t3ext-agy-monitor`)
 
 **Status Capsule**:
 The compact monitoring bar displaying 1–5 user-selected live session metrics, with a hover summary, click popover, and right-click refresh.
@@ -43,7 +81,3 @@ _Avoid_: Loading spinner, toast
 **Overview Panel**:
 The collapsible right-side drawer displaying the current execution stage, per-step duration, and per-model local cumulative usage (or remaining quota when a Quota Provider is active).
 _Avoid_: Sidebar, inspector
-
-**Mount Anchor**:
-A specific native DOM region in the Host App where an individual UI surface attaches; when absent, that surface is silently omitted rather than rendered in a floating fallback.
-_Avoid_: Slot, container, hook
