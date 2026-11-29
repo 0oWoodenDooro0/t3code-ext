@@ -49,6 +49,7 @@ export class BrowserExtensionHost {
   #mountedExtensions = new Map();
   #extensionRecords = [];
   #registryEntries = [];
+  #platformUpdate = null;
   #agentState = {
     status: 'idle',
     provider: null,
@@ -111,6 +112,10 @@ export class BrowserExtensionHost {
 
   getRegistryEntries() {
     return cloneSafe(this.#registryEntries);
+  }
+
+  getPlatformUpdate() {
+    return cloneSafe(this.#platformUpdate);
   }
 
   onSync(listener) {
@@ -257,6 +262,9 @@ export class BrowserExtensionHost {
     this.#extensionRecords = nextRecords;
     if (Array.isArray(message.registry)) {
       this.#registryEntries = message.registry;
+    }
+    if ('platformUpdate' in message) {
+      this.#platformUpdate = message.platformUpdate ? cloneSafe(message.platformUpdate) : null;
     }
     if (message.agentState) {
       this.#agentState = cloneSafe(message.agentState);

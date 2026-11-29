@@ -234,3 +234,65 @@ test('ExtensionsManager renders installed extensions, permission badges, setting
     browserHost.destroy();
   }
 });
+
+test('ExtensionsManager renders platform update banner and extension update badge when updates are available', () => {
+  const { document, header } = createMockDom();
+  const globalTarget = { __t3AgyMonitorSend: () => {} };
+  const browserHost = new BrowserExtensionHost({ document, globalTarget });
+  browserHost.start();
+
+  const manager = new ExtensionsManager({ browserHost, document });
+  manager.mount();
+
+  globalTarget.__t3AgyMonitorReceive({
+    type: 'ext:sync',
+    platformUpdate: {
+      hasUpdate: true,
+      currentVersion: '0.1.0',
+      latestVersion: '0.3.0',
+      updateCommand: 'npm update -g t3code-ext',
+    },
+    extensions: [
+      {
+        id: 't3ext-desk-pets',
+        enabled: true,
+        linked: false,
+        valid: true,
+        permissions: ['ui'],
+        settings: {},
+        update: {
+          hasUpdate: true,
+          currentVersion: '0.1.0',
+          latestVersion: '0.2.0',
+        },
+        manifest: {
+          id: 't3ext-desk-pets',
+          name: 'Desk Pets',
+          version: '0.1.0',
+          permissions: ['ui'],
+        },
+      },
+    ],
+    registry: [],
+  });
+
+  try {
+    const shadow = header.children[0].shadowRoot;
+    const toggleBtn = shadow.querySelector('[data-t3x-toggle-manager]');
+    assert.equal(toggleBtn.getAttribute('data-t3x-has-updates'), 'true');
+    toggleBtn.click();
+
+    const panel = shadow.querySelector('[data-t3x-manager-panel]');
+    const platformBanner = panel.querySelector('[data-t3x-platform-update]');
+    assert.ok(platformBanner);
+    assert.match(platformBanner.children[0].textContent, /0\.3\.0/);
+    assert.match(platformBanner.children[1].textContent, /npm update -g t3code-ext/);
+
+    const extUpdateBadge = panel.querySelector('[data-t3x-update-badge="t3ext-desk-pets"]');
+    assert.ok(extUpdateBadge);
+    assert.match(extUpdateBadge.textContent, /0\.2\.0/);
+  } finally {
+    manager.destroy();
+    browserHost.destroy();
+  }
+});

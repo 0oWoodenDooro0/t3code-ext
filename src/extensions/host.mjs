@@ -2,10 +2,240 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+import { compareSemver, parseSemver } from '../updater/update-checker.mjs';
+import { isPlainObject } from './manifest.mjs';
+
 const DEFAULT_REGISTRY_PATH = new URL('../../registry/index.json', import.meta.url);
 
-function isPlainObject(value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
+function parseNamedBindings(specifierList, isExport) {
+  const parts = specifierList
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return parts.map((part) => {
+    const asMatch = part.match(/^([A-Za-z0-9_$]+)\s+as\s+([A-Za-z0-9_$]+)$/);
+    if (asMatch) {
+      return isExport ? { local: asMatch[1], exported: asMatch[2] } : { imported: asMatch[1], local: asMatch[2] };
+    }
+    return isExport ? { local: part, exported: part } : { imported: part, local: part };
+  });
+}
+
+function extractPatternIdentifiers(pattern) {
+  const cleaned = pattern.replace(/[{}[\]]/g, ' ');
+  const ids = [];
+  for (const part of cleaned.split(',')) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    const withoutDefault = trimmed.split('=')[0].trim();
+    const colonParts = withoutDefault.split(':');
+    const id = colonParts[colonParts.length - 1].trim().replace(/^\.\.\./, '');
+    if (/^[A-Za-z0-9_$]+$/.test(id)) {
+      ids.push(id);
+    }
+  }
+  return ids;
+}
+
+function transformImportClause(clause, depIdLiteral) {
+  const trimmed = clause.trim();
+  if (trimmed.startsWith('*')) {
+    const nsMatch = trimmed.match(/^\*\s+as\s+([A-Za-z0-9_$]+)$/);
+    if (nsMatch) {
+      return `const ${nsMatch[1]} = __t3xRequire(${depIdLiteral});`;
+    }
+  }
+  if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+    const bindings = parseNamedBindings(trimmed.slice(1, -1), false);
+    const props = bindings.map((b) => (b.imported === b.local ? b.local : `${b.imported}: ${b.local}`));
+    return `const { ${props.join(', ')} } = __t3xRequire(${depIdLiteral});`;
+  }
+  const defAndNamed = trimmed.match(/^([A-Za-z0-9_$]+)\s*,\s*\{([\s\S]*)\}$/);
+  if (defAndNamed) {
+    const bindings = parseNamedBindings(defAndNamed[2], false);
+    const props = [
+      `default: ${defAndNamed[1]}`,
+      ...bindings.map((b) => (b.imported === b.local ? b.local : `${b.imported}: ${b.local}`)),
+    ];
+    return `const { ${props.join(', ')} } = __t3xRequire(${depIdLiteral});`;
+  }
+  const defAndNs = trimmed.match(/^([A-Za-z0-9_$]+)\s*,\s*\*\s+as\s+([A-Za-z0-9_$]+)$/);
+  if (defAndNs) {
+    return `const ${defAndNs[2]} = __t3xRequire(${depIdLiteral}); const ${defAndNs[1]} = ${defAndNs[2]}.default;`;
+  }
+  if (/^[A-Za-z0-9_$]+$/.test(trimmed)) {
+    return `const ${trimmed} = __t3xRequire(${depIdLiteral}).default;`;
+  }
+  throw new Error(`Unsupported import syntax: import ${trimmed}`);
+}
+
+/**
+ * Bundle a browser extension web entry and its relative local ESM imports
+ * into a self-contained script safe for evaluation via `new Function`.
+ */
+export async function bundleWebEntry(entryRelPath, extensionRoot) {
+  const rootReal = await fs.realpath(extensionRoot);
+  const modules = new Map();
+  const visiting = new Set();
+
+  async function resolveRelativeModule(fromFileReal, specifier) {
+    if (!specifier.startsWith('./') && !specifier.startsWith('../')) {
+      throw new Error(`Unsupported non-relative import "${specifier}" in extension web entry`);
+    }
+    const candidate = path.resolve(path.dirname(fromFileReal), specifier);
+    if (candidate !== rootReal && !candidate.startsWith(rootReal + path.sep)) {
+      throw new Error(`Relative import "${specifier}" escapes extension root`);
+    }
+    const targetReal = await fs.realpath(candidate);
+    if (targetReal !== rootReal && !targetReal.startsWith(rootReal + path.sep)) {
+      throw new Error(`Relative import "${specifier}" escapes extension root`);
+    }
+    const moduleId = path.relative(rootReal, targetReal).replaceAll(path.sep, '/');
+    return { realPath: targetReal, moduleId };
+  }
+
+  async function visitModule(fileRealPath, moduleId) {
+    if (modules.has(moduleId) || visiting.has(moduleId)) {
+      return;
+    }
+    visiting.add(moduleId);
+
+    const rawSource = await fs.readFile(fileRealPath, 'utf8');
+    const deps = new Map();
+    const depSpecs = [];
+
+    const collectDep = (specifier) => {
+      if (!deps.has(specifier)) {
+        depSpecs.push(specifier);
+      }
+    };
+
+    const sideEffectImportRe = /^[ \t]*import\s+['"]([^'"]+)['"];?[ \t]*$/gm;
+    const clauseImportRe = /^[ \t]*import\s+([^;]*?)\s+from\s+['"]([^'"]+)['"];?[ \t]*$/gm;
+    const reExportAllRe = /^[ \t]*export\s+\*\s+from\s+['"]([^'"]+)['"];?[ \t]*$/gm;
+    const reExportNsRe = /^[ \t]*export\s+\*\s+as\s+([A-Za-z0-9_$]+)\s+from\s+['"]([^'"]+)['"];?[ \t]*$/gm;
+    const reExportNamedRe = /^[ \t]*export\s+\{([^}]*)\}\s+from\s+['"]([^'"]+)['"];?[ \t]*$/gm;
+
+    for (const match of rawSource.matchAll(sideEffectImportRe)) collectDep(match[1]);
+    for (const match of rawSource.matchAll(clauseImportRe)) collectDep(match[2]);
+    for (const match of rawSource.matchAll(reExportAllRe)) collectDep(match[1]);
+    for (const match of rawSource.matchAll(reExportNsRe)) collectDep(match[2]);
+    for (const match of rawSource.matchAll(reExportNamedRe)) collectDep(match[2]);
+
+    for (const spec of depSpecs) {
+      const resolved = await resolveRelativeModule(fileRealPath, spec);
+      deps.set(spec, resolved.moduleId);
+      await visitModule(resolved.realPath, resolved.moduleId);
+    }
+
+    const exportedBindings = [];
+    let defaultExportBinding = null;
+
+    let transformed = rawSource
+      .replace(sideEffectImportRe, (_, spec) => `__t3xRequire(${JSON.stringify(deps.get(spec))});`)
+      .replace(clauseImportRe, (_, clause, spec) =>
+        transformImportClause(clause, JSON.stringify(deps.get(spec))),
+      )
+      .replace(reExportAllRe, (_, spec) =>
+        `Object.assign(__t3xExports, __t3xRequire(${JSON.stringify(deps.get(spec))}));`,
+      )
+      .replace(reExportNsRe, (_, ns, spec) =>
+        `__t3xExports.${ns} = __t3xRequire(${JSON.stringify(deps.get(spec))});`,
+      )
+      .replace(reExportNamedRe, (_, list, spec) => {
+        const depIdLit = JSON.stringify(deps.get(spec));
+        const bindings = parseNamedBindings(list, true);
+        const assigns = bindings.map((b) => `__t3xExports.${b.exported} = __t3xRe.${b.local};`);
+        return `{ const __t3xRe = __t3xRequire(${depIdLit}); ${assigns.join(' ')} }`;
+      })
+      .replace(/^[ \t]*export\s+\{([^}]*)\};?[ \t]*$/gm, (_, list) => {
+        const bindings = parseNamedBindings(list, true);
+        return bindings.map((b) => `__t3xExports.${b.exported} = ${b.local};`).join(' ');
+      })
+      .replace(
+        /^[ \t]*export\s+default\s+((?:async\s+)?function\s+([A-Za-z0-9_$]+)\b)/gm,
+        (_, decl, name) => {
+          defaultExportBinding = name;
+          return decl;
+        },
+      )
+      .replace(/^[ \t]*export\s+default\s+(class\s+([A-Za-z0-9_$]+)\b)/gm, (_, decl, name) => {
+        defaultExportBinding = name;
+        return decl;
+      })
+      .replace(/^[ \t]*export\s+default\s+/gm, '__t3xExports.default = ')
+      .replace(
+        /^[ \t]*export\s+((?:async\s+)?function\*?\s+|class\s+)([A-Za-z0-9_$]+)/gm,
+        (_, kind, name) => {
+          exportedBindings.push(name);
+          return `${kind}${name}`;
+        },
+      )
+      .replace(
+        /^[ \t]*export\s+(const|let|var)\s+([A-Za-z0-9_$]+)/gm,
+        (_, kw, name) => {
+          exportedBindings.push(name);
+          return `${kw} ${name}`;
+        },
+      )
+      .replace(
+        /^[ \t]*export\s+(const|let|var)\s+(\{[^}]+\}|\[[^\]]+\])/gm,
+        (_, kw, pattern) => {
+          exportedBindings.push(...extractPatternIdentifiers(pattern));
+          return `${kw} ${pattern}`;
+        },
+      );
+
+    const trailingExports = exportedBindings.map((name) => `__t3xExports.${name} = ${name};`);
+    if (defaultExportBinding) {
+      trailingExports.push(`__t3xExports.default = ${defaultExportBinding};`);
+    }
+    if (trailingExports.length > 0) {
+      transformed = `${transformed}\n${trailingExports.join('\n')}`;
+    }
+
+    modules.set(moduleId, transformed);
+    visiting.delete(moduleId);
+  }
+
+  const entryCandidate = path.resolve(rootReal, entryRelPath);
+  if (entryCandidate !== rootReal && !entryCandidate.startsWith(rootReal + path.sep)) {
+    throw new Error(`Web entry "${entryRelPath}" escapes extension root`);
+  }
+  const entryReal = await fs.realpath(entryCandidate);
+  if (entryReal !== rootReal && !entryReal.startsWith(rootReal + path.sep)) {
+    throw new Error(`Web entry "${entryRelPath}" escapes extension root`);
+  }
+  const entryId = path.relative(rootReal, entryReal).replaceAll(path.sep, '/');
+  await visitModule(entryReal, entryId);
+
+  const moduleEntries = [];
+  for (const [id, code] of modules.entries()) {
+    moduleEntries.push(`  __t3xModules[${JSON.stringify(id)}] = function(__t3xExports) {\n${code}\n  };`);
+  }
+
+  return `const activate = (() => {
+  const __t3xModules = Object.create(null);
+  const __t3xCache = Object.create(null);
+  function __t3xRequire(id) {
+    if (Object.hasOwn(__t3xCache, id)) {
+      return __t3xCache[id];
+    }
+    const modFn = __t3xModules[id];
+    if (typeof modFn !== 'function') {
+      throw new Error('Missing bundled module: ' + id);
+    }
+    const exports = {};
+    __t3xCache[id] = exports;
+    modFn(exports);
+    return exports;
+  }
+${moduleEntries.join('\n')}
+  const __t3xEntry = __t3xRequire(${JSON.stringify(entryId)});
+  return typeof __t3xEntry.activate === 'function'
+    ? __t3xEntry.activate
+    : (typeof __t3xEntry.default === 'function' ? __t3xEntry.default : __t3xEntry.default?.activate);
+})();`;
 }
 
 /**
@@ -17,6 +247,8 @@ function isPlainObject(value) {
 export class ExtensionHost {
   #store;
   #agentStateService;
+  #updateChecker;
+  #platformUpdateStatus = null;
   #pushToBrowser;
   #registryPath;
   #logger;
@@ -28,6 +260,8 @@ export class ExtensionHost {
   constructor({
     store,
     agentStateService = null,
+    updateChecker = null,
+    platformUpdateStatus = null,
     pushToBrowser = async () => false,
     registryPath = DEFAULT_REGISTRY_PATH,
     logger = console,
@@ -37,9 +271,15 @@ export class ExtensionHost {
     }
     this.#store = store;
     this.#agentStateService = agentStateService;
+    this.#updateChecker = updateChecker;
+    this.#platformUpdateStatus = platformUpdateStatus;
     this.#pushToBrowser = pushToBrowser;
     this.#registryPath = registryPath;
     this.#logger = logger;
+  }
+
+  setPlatformUpdateStatus(status) {
+    this.#platformUpdateStatus = status ?? null;
   }
 
   getActiveExtensionIds() {
@@ -105,10 +345,7 @@ export class ExtensionHost {
       if (item.enabled) {
         if (item.manifest.entries.web) {
           try {
-            webSource = await fs.readFile(
-              path.join(item.installPath, item.manifest.entries.web),
-              'utf8',
-            );
+            webSource = await bundleWebEntry(item.manifest.entries.web, item.installPath);
           } catch (error) {
             this.#logger?.warn?.({
               status: 'DEGRADED',
@@ -313,10 +550,35 @@ export class ExtensionHost {
 
   async getSyncPayload() {
     const registry = await this.readRegistry();
+    const registryById = new Map(registry.map((entry) => [entry.id, entry]));
+    const extensions = this.#extensionRecords.map((rec) => {
+      if (!rec.valid || !rec.manifest) {
+        return { ...rec, update: null };
+      }
+      const regEntry = registryById.get(rec.id);
+      let update = rec.update ?? null;
+      if (!update && regEntry?.version && rec.manifest.version) {
+        const currentParsed = parseSemver(rec.manifest.version);
+        const latestParsed = parseSemver(regEntry.version);
+        if (currentParsed && latestParsed && compareSemver(latestParsed, currentParsed) > 0) {
+          update = {
+            hasUpdate: true,
+            currentVersion: rec.manifest.version,
+            latestVersion: regEntry.version,
+            repository: regEntry.repository ?? null,
+          };
+        }
+      }
+      return { ...rec, update };
+    });
+    const platformUpdate =
+      this.#platformUpdateStatus ?? this.#updateChecker?.getLastResult?.() ?? null;
+
     return {
       type: 'ext:sync',
-      extensions: this.#extensionRecords,
+      extensions,
       registry,
+      platformUpdate,
       agentState: this.#agentStateService ? this.#agentStateService.getState() : null,
       agentAllowedExtensionIds: this.getAgentAllowedExtensionIds(),
     };

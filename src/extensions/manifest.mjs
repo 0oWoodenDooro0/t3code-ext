@@ -9,7 +9,7 @@ export const VALID_ENTRY_KEYS = Object.freeze(['web', 'styles', 'server']);
 const PERMISSION_SET = new Set(VALID_PERMISSIONS);
 const ENTRY_KEY_SET = new Set(VALID_ENTRY_KEYS);
 
-function isPlainObject(value) {
+export function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 

@@ -94,6 +94,7 @@ export class UpdateChecker {
   #now;
   #startupResult = null;
   #startupPromise = null;
+  #lastResult = null;
 
   constructor({
     currentVersion = '0.1.0',
@@ -136,6 +137,10 @@ export class UpdateChecker {
     };
   }
 
+  getLastResult() {
+    return this.#lastResult;
+  }
+
   #failOpen(reason, details = {}) {
     this.#logger.warn({
       status: 'DEGRADED',
@@ -143,10 +148,12 @@ export class UpdateChecker {
       message: reason,
       ...details,
     });
-    return this.#buildPayload({
+    const result = this.#buildPayload({
       checkedAt: this.#now(),
       degraded: true,
     });
+    this.#lastResult = result;
+    return result;
   }
 
   async checkOnStartup() {
@@ -232,12 +239,14 @@ export class UpdateChecker {
       ? release.html_url
       : null;
 
-    return this.#buildPayload({
+    const result = this.#buildPayload({
       hasUpdate,
       latestVersion: latestParsed.version,
       releaseUrl,
       checkedAt: this.#now(),
       degraded: false,
     });
+    this.#lastResult = result;
+    return result;
   }
 }

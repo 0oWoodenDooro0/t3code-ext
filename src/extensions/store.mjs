@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
-import { EXTENSION_ID_REGEX, readAndValidateManifest } from './manifest.mjs';
+import { EXTENSION_ID_REGEX, isPlainObject, readAndValidateManifest } from './manifest.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -41,10 +41,6 @@ function assertValidExtensionId(id) {
       `Invalid extension id "${String(id)}": must match ${EXTENSION_ID_REGEX.source}`,
     );
   }
-}
-
-function isPlainObject(value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function normalizeStoreConfig(raw) {
@@ -149,6 +145,15 @@ export class ExtensionStore {
     };
   }
 
+  async #installFromDir(sourceDir, sourceMeta) {
+    const manifest = await readAndValidateManifest(sourceDir);
+    const targetDir = path.join(this.#pluginsDir, manifest.id);
+    await fs.mkdir(this.#pluginsDir, { recursive: true });
+    await fs.rm(targetDir, { recursive: true, force: true });
+    await fs.cp(sourceDir, targetDir, { recursive: true });
+    return await this.#registerExtension(manifest, sourceMeta, targetDir, false);
+  }
+
   async install(source) {
     if (typeof source !== 'string' || source.trim().length === 0) {
       throw new Error('Install source must be a non-empty local path or git URL');
@@ -159,35 +164,14 @@ export class ExtensionStore {
       const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 't3code-ext-clone-'));
       try {
         await this.#cloneGitRepo(trimmed, tmpDir);
-        const manifest = await readAndValidateManifest(tmpDir);
-        const targetDir = path.join(this.#pluginsDir, manifest.id);
-        await fs.mkdir(this.#pluginsDir, { recursive: true });
-        await fs.rm(targetDir, { recursive: true, force: true });
-        await fs.cp(tmpDir, targetDir, { recursive: true });
-        return await this.#registerExtension(
-          manifest,
-          { type: 'git', location: trimmed },
-          targetDir,
-          false,
-        );
+        return await this.#installFromDir(tmpDir, { type: 'git', location: trimmed });
       } finally {
         await fs.rm(tmpDir, { recursive: true, force: true });
       }
     }
 
     const absSource = path.resolve(trimmed);
-    const manifest = await readAndValidateManifest(absSource);
-    const targetDir = path.join(this.#pluginsDir, manifest.id);
-    await fs.mkdir(this.#pluginsDir, { recursive: true });
-    await fs.rm(targetDir, { recursive: true, force: true });
-    await fs.cp(absSource, targetDir, { recursive: true });
-
-    return await this.#registerExtension(
-      manifest,
-      { type: 'local', location: absSource },
-      targetDir,
-      false,
-    );
+    return await this.#installFromDir(absSource, { type: 'local', location: absSource });
   }
 
   async link(localPath) {

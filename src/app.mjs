@@ -43,6 +43,7 @@ export function createApp({
   const extensionHost = new ExtensionHost({
     store,
     agentStateService,
+    updateChecker,
     registryPath,
     pushToBrowser: async (payload) => {
       if (!sidecar) {
@@ -80,7 +81,10 @@ export function createApp({
 
   async function start() {
     await extensionHost.loadAll();
-    void updateChecker.checkOnStartup();
+    void updateChecker.checkOnStartup().then((result) => {
+      extensionHost.setPlatformUpdateStatus(result);
+      void extensionHost.pushSync();
+    });
     await sidecar.start();
 
     if (pollIntervalMs > 0 && pollTimer === null) {

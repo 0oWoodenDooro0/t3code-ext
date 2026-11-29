@@ -192,12 +192,19 @@ export class ExtensionsManager {
     this.#shadowRoot.appendChild(style);
 
     const extensions = this.#browserHost.getExtensions();
+    const platformUpdate = this.#browserHost.getPlatformUpdate?.() ?? null;
+    const hasUpdates =
+      Boolean(platformUpdate?.hasUpdate) || extensions.some((e) => Boolean(e.update?.hasUpdate));
     const enabledCount = extensions.filter((e) => e.enabled).length;
 
     const trigger = this.#el(
       'button',
-      { className: 't3x-trigger', 'data-t3x-toggle-manager': 'true' },
-      `Extensions (${enabledCount}/${extensions.length})`,
+      {
+        className: 't3x-trigger',
+        'data-t3x-toggle-manager': 'true',
+        ...(hasUpdates ? { 'data-t3x-has-updates': 'true' } : {}),
+      },
+      `Extensions (${enabledCount}/${extensions.length})${hasUpdates ? ' • Update' : ''}`,
     );
     trigger.addEventListener('click', () => {
       this.#isOpen = !this.#isOpen;
@@ -274,6 +281,26 @@ export class ExtensionsManager {
     installRow.appendChild(installBtn);
     panel.appendChild(installRow);
 
+    if (platformUpdate?.hasUpdate) {
+      const updateCard = this.#el('div', {
+        className: 't3x-card',
+        'data-t3x-platform-update': 'true',
+      });
+      updateCard.appendChild(
+        this.#el('strong', {}, `Platform Update Available: v${platformUpdate.latestVersion}`),
+      );
+      const details = [
+        platformUpdate.currentVersion ? `Current: v${platformUpdate.currentVersion}` : null,
+        platformUpdate.updateCommand ? `Run: ${platformUpdate.updateCommand}` : null,
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      if (details) {
+        updateCard.appendChild(this.#el('div', { className: 't3x-status' }, details));
+      }
+      panel.appendChild(updateCard);
+    }
+
     if (this.#statusMessage) {
       panel.appendChild(this.#el('div', { className: 't3x-status' }, this.#statusMessage));
     }
@@ -323,6 +350,15 @@ export class ExtensionsManager {
       }
       if (ext.linked) {
         badges.appendChild(this.#el('span', { className: 't3x-badge' }, 'linked'));
+      }
+      if (ext.update?.hasUpdate) {
+        badges.appendChild(
+          this.#el(
+            'span',
+            { className: 't3x-badge', 'data-t3x-update-badge': ext.id },
+            `update: v${ext.update.latestVersion}`,
+          ),
+        );
       }
       card.appendChild(badges);
 
